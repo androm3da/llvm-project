@@ -3456,6 +3456,13 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
   if (skipLinkedOutput)
     return;
 
+  // LTO code generation can refer to _GLOBAL_OFFSET_TABLE_ (e.g. in the
+  // PC-relative address computation of PIC code on Hexagon), which no input
+  // object mentioned when addReservedSymbols ran.
+  if (!ctx.arg.relocatable && !ctx.bitcodeFiles.empty() &&
+      !addGlobalOffsetTableSymbol(ctx))
+    return;
+
   // compileBitcodeFiles may have produced lto.tmp object files. After this, no
   // more file will be added.
   auto newObjectFiles = ArrayRef(ctx.objectFiles).slice(numObjsBeforeLTO);

@@ -138,6 +138,44 @@ static Defined *addOptionalRegular(Ctx &ctx, StringRef name, SectionBase *sec,
   return cast<Defined>(s);
 }
 
+// The Power Architecture 64-bit v2 ABI defines a TableOfContents (TOC) which
+// combines the typical ELF GOT with the small data sections. It commonly
+// includes .got .toc .sdata .sbss. The .TOC. symbol replaces both
+// _GLOBAL_OFFSET_TABLE_ and _SDA_BASE_ from the 32-bit ABI. It is used to
+// represent the TOC base which is offset by 0x8000 bytes from the start of
+// the .got section.
+// We do not allow _GLOBAL_OFFSET_TABLE_ to be defined by input objects as the
+// correctness of some relocations depends on its value.
+//
+// The symbol is only defined if something refers to it. LTO code generation
+// can introduce such a reference, so this is called again after the bitcode
+// has been compiled. Return false if an input file defines the symbol.
+bool elf::addGlobalOffsetTableSymbol(Ctx &ctx) {
+  if (ctx.sym.globalOffsetTable)
+    return true;
+
+  StringRef gotSymName =
+      (ctx.arg.emachine == EM_PPC64) ? ".TOC." : "_GLOBAL_OFFSET_TABLE_";
+
+  if (Symbol *s = ctx.symtab->find(gotSymName)) {
+    if (s->isDefined()) {
+      ErrAlways(ctx) << s->file << " cannot redefine linker defined symbol '"
+                     << gotSymName << "'";
+      return false;
+    }
+
+    uint64_t gotOff = 0;
+    if (ctx.arg.emachine == EM_PPC64)
+      gotOff = 0x8000;
+
+    s->resolve(ctx, Defined{ctx.internalFile, StringRef(), STB_GLOBAL,
+                            STV_HIDDEN, STT_NOTYPE, gotOff, /*size=*/0,
+                            ctx.out.elfHeader.get()});
+    ctx.sym.globalOffsetTable = cast<Defined>(s);
+  }
+  return true;
+}
+
 // The linker is expected to define some symbols depending on
 // the linking result. This function defines such symbols.
 void elf::addReservedSymbols(Ctx &ctx) {
@@ -175,33 +213,8 @@ void elf::addReservedSymbols(Ctx &ctx) {
     addPPC64SaveRestore(ctx);
   }
 
-  // The Power Architecture 64-bit v2 ABI defines a TableOfContents (TOC) which
-  // combines the typical ELF GOT with the small data sections. It commonly
-  // includes .got .toc .sdata .sbss. The .TOC. symbol replaces both
-  // _GLOBAL_OFFSET_TABLE_ and _SDA_BASE_ from the 32-bit ABI. It is used to
-  // represent the TOC base which is offset by 0x8000 bytes from the start of
-  // the .got section.
-  // We do not allow _GLOBAL_OFFSET_TABLE_ to be defined by input objects as the
-  // correctness of some relocations depends on its value.
-  StringRef gotSymName =
-      (ctx.arg.emachine == EM_PPC64) ? ".TOC." : "_GLOBAL_OFFSET_TABLE_";
-
-  if (Symbol *s = ctx.symtab->find(gotSymName)) {
-    if (s->isDefined()) {
-      ErrAlways(ctx) << s->file << " cannot redefine linker defined symbol '"
-                     << gotSymName << "'";
-      return;
-    }
-
-    uint64_t gotOff = 0;
-    if (ctx.arg.emachine == EM_PPC64)
-      gotOff = 0x8000;
-
-    s->resolve(ctx, Defined{ctx.internalFile, StringRef(), STB_GLOBAL,
-                            STV_HIDDEN, STT_NOTYPE, gotOff, /*size=*/0,
-                            ctx.out.elfHeader.get()});
-    ctx.sym.globalOffsetTable = cast<Defined>(s);
-  }
+  if (!addGlobalOffsetTableSymbol(ctx))
+    return;
 
   // __ehdr_start is the location of ELF file headers. Note that we define
   // this symbol unconditionally even when using a linker script, which

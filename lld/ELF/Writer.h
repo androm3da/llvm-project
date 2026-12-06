@@ -16,6 +16,7 @@ class OutputSection;
 template <class ELFT> void writeResult(Ctx &ctx);
 
 void addReservedSymbols(Ctx &ctx);
+bool addGlobalOffsetTableSymbol(Ctx &ctx);
 bool includeInSymtab(Ctx &, const Symbol &);
 unsigned getSectionRank(Ctx &, OutputSection &osec);
 
